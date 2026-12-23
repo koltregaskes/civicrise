@@ -456,6 +456,26 @@ function App() {
     };
   }, [screen]);
 
+  // True while the player is moving around with Tab, false after any mouse or touch press.
+  const keyboardFocusRef = useRef(false);
+
+  useEffect(() => {
+    const onPointerDown = () => {
+      keyboardFocusRef.current = false;
+    };
+    const onTab = (event: KeyboardEvent) => {
+      if (event.key === "Tab") {
+        keyboardFocusRef.current = true;
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onTab, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onTab, true);
+    };
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (screen !== "playing" || showScenarioPicker || showOptions || showHelp) {
@@ -483,7 +503,10 @@ function App() {
       }
 
       if (event.key === " ") {
+        // Space activates a button the player tabbed to. A button that only has
+        // focus because it was clicked must not stop Space pausing the game.
         if (
+          keyboardFocusRef.current &&
           target instanceof HTMLElement &&
           (target.tagName === "BUTTON" || target.tagName === "A")
         ) {
@@ -1349,6 +1372,7 @@ function Modal({
   const cardRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const pressedBackdropRef = useRef(false);
 
   useEffect(() => {
     const previouslyFocused =
@@ -1360,6 +1384,29 @@ function Modal({
         event.preventDefault();
         event.stopPropagation();
         onCloseRef.current();
+        return;
+      }
+
+      const card = cardRef.current;
+      if (event.key !== "Tab" || !card) {
+        return;
+      }
+      const items = card.querySelectorAll<HTMLElement>(
+        "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]",
+      );
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!first || !last) {
+        return;
+      }
+      const active = document.activeElement;
+      const outside = !card.contains(active);
+      if (event.shiftKey && (outside || active === card || active === first)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (outside || active === last)) {
+        event.preventDefault();
+        first.focus();
       }
     };
 
@@ -1375,8 +1422,14 @@ function Modal({
   return (
     <div
       className="overlay-backdrop"
+      // Long dialogs (Help on a phone) scroll here instead of running off screen.
+      style={{ overflowY: "auto", overscrollBehavior: "contain" }}
+      onPointerDown={(event) => {
+        pressedBackdropRef.current = event.target === event.currentTarget;
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        // A drag that starts inside the dialog (e.g. a volume slider) must not close it.
+        if (pressedBackdropRef.current && event.target === event.currentTarget) {
           onClose();
         }
       }}
@@ -1384,6 +1437,8 @@ function Modal({
       <section
         ref={cardRef}
         className="panel modal-card"
+        // The dialog takes focus for screen readers; its controls keep their own rings.
+        style={{ outline: "none" }}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
