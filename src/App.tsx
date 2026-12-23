@@ -2,6 +2,7 @@ import {
   startTransition,
   useDeferredValue,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -457,7 +458,22 @@ function App() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (screen !== "playing") {
+      if (screen !== "playing" || showScenarioPicker || showOptions || showHelp) {
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
         return;
       }
 
@@ -467,6 +483,12 @@ function App() {
       }
 
       if (event.key === " ") {
+        if (
+          target instanceof HTMLElement &&
+          (target.tagName === "BUTTON" || target.tagName === "A")
+        ) {
+          return;
+        }
         event.preventDefault();
         setGamePaused(state, !state.paused);
         syncViewState();
@@ -503,7 +525,7 @@ function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [screen]);
+  }, [screen, showHelp, showOptions, showScenarioPicker]);
 
   const syncViewState = () => {
     const state = gameRef.current;
@@ -1323,15 +1345,56 @@ function Modal({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const titleId = useId();
+  const cardRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cardRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
+
   return (
-    <div className="overlay-backdrop">
-      <section className="panel modal-card">
+    <div
+      className="overlay-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <section
+        ref={cardRef}
+        className="panel modal-card"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
         <header className="modal-header">
           <div>
             <p className="micro-label">Civicrise</p>
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
           </div>
-          <button className="ghost-button" onClick={onClose}>
+          <button type="button" className="ghost-button" onClick={onClose}>
             Close
           </button>
         </header>
