@@ -2,6 +2,7 @@ import {
   startTransition,
   useDeferredValue,
   useEffect,
+  useId,
   useRef,
   useState,
 } from "react";
@@ -455,9 +456,44 @@ function App() {
     };
   }, [screen]);
 
+  // True while the player is moving around with Tab, false after any mouse or touch press.
+  const keyboardFocusRef = useRef(false);
+
+  useEffect(() => {
+    const onPointerDown = () => {
+      keyboardFocusRef.current = false;
+    };
+    const onTab = (event: KeyboardEvent) => {
+      if (event.key === "Tab") {
+        keyboardFocusRef.current = true;
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onTab, true);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onTab, true);
+    };
+  }, []);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (screen !== "playing") {
+      if (screen !== "playing" || showScenarioPicker || showOptions || showHelp) {
+        return;
+      }
+
+      if (event.metaKey || event.ctrlKey || event.altKey) {
+        return;
+      }
+
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
         return;
       }
 
@@ -467,6 +503,15 @@ function App() {
       }
 
       if (event.key === " ") {
+        // Space activates a button the player tabbed to. A button that only has
+        // focus because it was clicked must not stop Space pausing the game.
+        if (
+          keyboardFocusRef.current &&
+          target instanceof HTMLElement &&
+          (target.tagName === "BUTTON" || target.tagName === "A")
+        ) {
+          return;
+        }
         event.preventDefault();
         setGamePaused(state, !state.paused);
         syncViewState();
@@ -503,7 +548,7 @@ function App() {
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [screen]);
+  }, [screen, showHelp, showOptions, showScenarioPicker]);
 
   const syncViewState = () => {
     const state = gameRef.current;
@@ -1323,15 +1368,88 @@ function Modal({
   onClose: () => void;
   children: React.ReactNode;
 }) {
+  const titleId = useId();
+  const cardRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const pressedBackdropRef = useRef(false);
+
+  useEffect(() => {
+    const previouslyFocused =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    cardRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        onCloseRef.current();
+        return;
+      }
+
+      const card = cardRef.current;
+      if (event.key !== "Tab" || !card) {
+        return;
+      }
+      const items = card.querySelectorAll<HTMLElement>(
+        "button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]",
+      );
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!first || !last) {
+        return;
+      }
+      const active = document.activeElement;
+      const outside = !card.contains(active);
+      if (event.shiftKey && (outside || active === card || active === first)) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (outside || active === last)) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      if (previouslyFocused && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
+
   return (
-    <div className="overlay-backdrop">
-      <section className="panel modal-card">
+    <div
+      className="overlay-backdrop"
+      // Long dialogs (Help on a phone) scroll here instead of running off screen.
+      style={{ overflowY: "auto", overscrollBehavior: "contain" }}
+      onPointerDown={(event) => {
+        pressedBackdropRef.current = event.target === event.currentTarget;
+      }}
+      onClick={(event) => {
+        // A drag that starts inside the dialog (e.g. a volume slider) must not close it.
+        if (pressedBackdropRef.current && event.target === event.currentTarget) {
+          onClose();
+        }
+      }}
+    >
+      <section
+        ref={cardRef}
+        className="panel modal-card"
+        // The dialog takes focus for screen readers; its controls keep their own rings.
+        style={{ outline: "none" }}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
         <header className="modal-header">
           <div>
             <p className="micro-label">Civicrise</p>
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
           </div>
-          <button className="ghost-button" onClick={onClose}>
+          <button type="button" className="ghost-button" onClick={onClose}>
             Close
           </button>
         </header>
